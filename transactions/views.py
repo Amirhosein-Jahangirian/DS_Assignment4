@@ -65,6 +65,12 @@ class AccountListView(APIView):
     def get(self, request):
         accounts = Account.objects.all().order_by('account_number')
         serializer = AccountDetailSerializer(accounts, many=True)
+        request.transaction_data.update({
+            'action': 'list',
+            'account': 'all',
+            'result': 'success',
+            'balance': 'N/A'
+        })
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 

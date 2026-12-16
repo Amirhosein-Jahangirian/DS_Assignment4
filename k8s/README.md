@@ -64,5 +64,7 @@ The NodePort is additionally reachable at `http://$(minikube ip):30081`
   single-worker/32-thread layout keeps the limit global for this single pod.
 - Postgres uses the `Recreate` strategy so two pods never mount the same
   ReadWriteOnce volume.
-- `transaction_logs.log` is still written inside the container at this stage;
-  it disappears from the pod filesystem when the pod is replaced.
+- All logging goes to the console: Gunicorn access/error logs and structured
+  transaction lines are on stdout/stderr, viewable with
+  `kubectl -n banking logs deploy/banking-app -f`. No log file is written to
+  the container filesystem or to the repository.

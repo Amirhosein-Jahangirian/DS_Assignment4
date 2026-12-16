@@ -167,9 +167,9 @@ SPECTACULAR_SETTINGS = {
     'VERSION': '1.0.0',
 }
 
-# Base directory for log files
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
+# Transaction logs are written to standard output (the console / container
+# log stream), so they are visible with `manage.py runserver`, `docker logs`
+# and `kubectl logs`, and no log file is created on disk.
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -181,16 +181,16 @@ LOGGING = {
         },
     },
     'handlers': {
-        'transaction_file': {
+        'console': {
             'level': 'INFO',
-            'class': 'logging.FileHandler',
-            'filename': os.path.join(BASE_DIR, 'transaction_logs.log'),
+            'class': 'logging.StreamHandler',
+            'stream': 'ext://sys.stdout',
             'formatter': 'transaction_format',
         },
     },
     'loggers': {
         'banking_transactions': {
-            'handlers': ['transaction_file'],
+            'handlers': ['console'],
             'level': 'INFO',
             'propagate': False,
         },

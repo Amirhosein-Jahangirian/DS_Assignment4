@@ -1,11 +1,13 @@
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from io import StringIO
 
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
 from .models import Account
@@ -333,3 +335,65 @@ class SeedAccountsCommandTests(TestCase):
                 with self.assertRaises(CommandError):
                     call_command('seed_accounts', *args, stdout=StringIO())
         self.assertEqual(Account.objects.count(), 0)
+
+
+class ConsoleLoggingTests(TestCase):
+    """Transaction logging goes to the console; no log file is configured."""
+
+    def setUp(self):
+        self.client = APIClient()
+        Account.objects.create(account_number='A1001', balance=Decimal('1000.00'))
+        Account.objects.create(account_number='A1002', balance=Decimal('0.00'))
+
+    def test_logging_uses_only_console_stream_handler(self):
+        handlers = settings.LOGGING['handlers']
+        self.assertTrue(handlers)
+        for handler in handlers.values():
+            self.assertEqual(handler['class'], 'logging.StreamHandler')
+            self.assertEqual(handler.get('stream'), 'ext://sys.stdout')
+            self.assertNotIn('filename', handler)
+        logger_config = settings.LOGGING['loggers']['banking_transactions']
+        self.assertEqual(logger_config['handlers'], ['console'])
+
+    def test_no_log_file_exists_in_project_directory(self):
+        self.assertFalse((settings.BASE_DIR / 'transaction_logs.log').exists())
+
+    def test_transfer_emits_structured_log_record(self):
+        with self.assertLogs('banking_transactions', level='INFO') as captured:
+            response = self.client.post(
+                '/api/accounts/A1001/transfer/',
+                {'to_account': 'A1002', 'amount': '10.00'},
+                format='json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        record = captured.records[-1]
+        self.assertEqual(record.action, 'transfer')
+        self.assertEqual(record.account, 'A1001->A1002')
+        self.assertEqual(record.result, 'success')
+        self.assertEqual(str(record.balance), '990.00')
+        self.assertTrue(hasattr(record, 'latency'))
+        self.assertTrue(hasattr(record, 'request_id'))
+        # Format the record exactly as the configured console handler does
+        config = settings.LOGGING['formatters']['transaction_format']
+        formatter = logging.Formatter(fmt=config['format'], style='{', datefmt=config['datefmt'])
+        formatted = formatter.format(record)
+        self.assertIn('action=transfer', formatted)
+        self.assertIn('account=A1001->A1002', formatted)
+        self.assertIn('result=success', formatted)
+        self.assertIn('balance=990.00', formatted)
+
+    def test_failed_and_read_operations_are_logged(self):
+        with self.assertLogs('banking_transactions', level='INFO') as captured:
+            self.client.get('/api/accounts/A1001/')
+            self.client.get('/api/accounts/')
+            self.client.post(
+                '/api/accounts/A1001/withdraw/',
+                {'amount': '99999.00'},
+                format='json',
+            )
+
+        results = [(r.action, r.result) for r in captured.records]
+        self.assertIn(('inquiry', 'success'), results)
+        self.assertIn(('list', 'success'), results)
+        self.assertIn(('withdraw', 'error:insufficient_funds'), results)
