@@ -1,0 +1,54 @@
+# One-off Job that seeds 2000 accounts (A1001-A3000) with 1000.00 each.
+# Run after the database and migrations are up:
+#   kubectl -n banking delete job seed-accounts --ignore-not-found
+#   kubectl apply -f k8s/08-seed-job.yaml
+#   kubectl -n banking logs job/seed-accounts
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-accounts
+  namespace: banking
+  labels:
+    app: seed-accounts
+    app.kubernetes.io/part-of: banking-server
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: seed-accounts
+        app.kubernetes.io/part-of: banking-server
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: banking-server:a4
+          imagePullPolicy: IfNotPresent
+          command: ["python", "manage.py", "seed_accounts"]
+          envFrom:
+            - configMapRef:
+                name: banking-config
+          env:
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_DB
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

@@ -32,9 +32,17 @@ kubectl apply -f k8s/
 kubectl -n banking rollout status deployment/postgres --timeout=180s
 kubectl -n banking rollout status deployment/banking-app --timeout=180s
 
-# 4. Seed test accounts
-kubectl -n banking exec deploy/banking-app -- python manage.py seed_accounts
+# 4. Seed 2000 accounts (A1001-A3000, 1000.00 each) with the one-off Job
+kubectl apply -f k8s/08-seed-job.yaml
+kubectl -n banking wait --for=condition=complete job/seed-accounts --timeout=180s
+kubectl -n banking logs job/seed-accounts
+# (alternative without a Job: kubectl -n banking exec deploy/banking-app -- python manage.py seed_accounts)
 ```
+
+`seed_accounts` options: `--count` (default 2000), `--start` (default 1001),
+`--prefix` (default `A`), `--balance` (default `1000.00`), `--batch-size`
+(default 500), `--reset` (delete existing accounts first). Re-running it is
+safe: existing accounts are upserted back to the seeded balance.
 
 ## Use
 

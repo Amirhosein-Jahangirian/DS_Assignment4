@@ -1,6 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from io import StringIO
 
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
@@ -268,3 +271,65 @@ class TransferConcurrencyTests(TransactionTestCase):
         self.assertEqual(b, Decimal('15') * 5)
         self.assertEqual(c, Decimal('500.00') - 15 * 2)
         self.assertEqual(a + b + c, Decimal('1000.00') + 500 + 15 * 7 - 15 * 3)
+
+
+class SeedAccountsCommandTests(TestCase):
+    """Tests for python manage.py seed_accounts."""
+
+    def seed(self, *args):
+        out = StringIO()
+        call_command('seed_accounts', *args, stdout=out)
+        return out.getvalue()
+
+    def test_default_seeds_2000_accounts_with_1000_balance_each(self):
+        self.seed()
+
+        self.assertEqual(Account.objects.count(), 2000)
+        self.assertEqual(
+            Account.objects.filter(balance=Decimal('1000.00'), is_active=True).count(), 2000
+        )
+        self.assertTrue(Account.objects.filter(account_number='A1001').exists())
+        self.assertTrue(Account.objects.filter(account_number='A3000').exists())
+        self.assertFalse(Account.objects.filter(account_number='A3001').exists())
+        self.assertEqual(
+            Account.objects.values('account_number').distinct().count(), 2000
+        )
+
+    def test_rerun_is_idempotent_and_restores_seeded_balance(self):
+        self.seed('--count', '10')
+        Account.objects.filter(account_number='A1001').update(balance=Decimal('5.00'))
+
+        output = self.seed('--count', '10')
+
+        self.assertIn('Created: 0, Updated: 10', output)
+        self.assertEqual(Account.objects.count(), 10)
+        self.assertEqual(Account.objects.get(account_number='A1001').balance, Decimal('1000.00'))
+
+    def test_reset_deletes_existing_accounts_first(self):
+        Account.objects.create(account_number='OLD1', balance=Decimal('50.00'))
+
+        self.seed('--count', '5', '--reset')
+
+        self.assertEqual(Account.objects.count(), 5)
+        self.assertFalse(Account.objects.filter(account_number='OLD1').exists())
+
+    def test_custom_count_start_prefix_and_balance(self):
+        self.seed('--count', '3', '--start', '2001', '--balance', '250.50')
+
+        accounts = list(Account.objects.order_by('account_number'))
+        self.assertEqual([a.account_number for a in accounts], ['A2001', 'A2002', 'A2003'])
+        self.assertTrue(all(a.balance == Decimal('250.50') for a in accounts))
+
+    def test_invalid_arguments_raise_command_error(self):
+        invalid = [
+            ('--count', '0'),
+            ('--balance', '-5'),
+            ('--balance', 'abc'),
+            ('--balance', '1.999'),
+            ('--batch-size', '0'),
+        ]
+        for args in invalid:
+            with self.subTest(args=args):
+                with self.assertRaises(CommandError):
+                    call_command('seed_accounts', *args, stdout=StringIO())
+        self.assertEqual(Account.objects.count(), 0)
