@@ -15,4 +15,7 @@ urlpatterns = [
     # Withdraw
     path('accounts/<str:account_number>/withdraw/', views.WithdrawView.as_view(), name='withdraw'),
 
+    # Transfer (source account is in the URL, destination in the body)
+    path('accounts/<str:account_number>/transfer/', views.TransferView.as_view(), name='transfer'),
+
 ]

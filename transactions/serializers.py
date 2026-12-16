@@ -38,5 +38,46 @@ class TransactionResponseSerializer(serializers.Serializer):
     status = serializers.CharField(default='success')
     account = serializers.CharField()
     balance = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class TransferInputSerializer(serializers.Serializer):
+    """
+    Validates the input for a transfer between two accounts.
+
+    - to_account: the destination account number
+    - amount: strictly positive value with at most 2 decimal places
+    """
+    to_account = serializers.CharField(
+        max_length=20,
+        error_messages={
+            'blank': 'Destination account is required',
+            'required': 'Destination account is required',
+            'max_length': 'Destination account is invalid',
+        }
+    )
+    amount = serializers.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        min_value=Decimal('0.01'),  # Must be positive
+        error_messages={
+            'invalid': 'Amount must be a valid number',
+            'min_value': 'Amount must be greater than zero',
+            'required': 'Amount field is required'
+        }
+    )
+
+
+class TransferResponseSerializer(serializers.Serializer):
+    """
+    Success response for a transfer:
+    {"status": "success", "from_account": "A1001", "to_account": "A1002",
+     "amount": 100, "from_balance": 900, "to_balance": 1100}
+    """
+    status = serializers.CharField(default='success')
+    from_account = serializers.CharField()
+    to_account = serializers.CharField()
+    amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    from_balance = serializers.DecimalField(max_digits=15, decimal_places=2)
+    to_balance = serializers.DecimalField(max_digits=15, decimal_places=2)
     
     

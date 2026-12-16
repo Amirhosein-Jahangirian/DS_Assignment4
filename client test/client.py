@@ -14,14 +14,20 @@ TEST_ACCOUNT = "A1001"
 test_results = {
     "connection": False,
     "normal_ops": False,
+    "normal_transfer": False,
     "error_unknown_account": False,
     "error_insufficient_funds": False,
     "error_negative_amount": False,
     "error_invalid_amount": False,
     "error_missing_fields": False,
+    "error_transfer_unknown_destination": False,
+    "error_transfer_insufficient_funds": False,
+    "error_transfer_self": False,
+    "error_transfer_invalid_input": False,
     "error_unsupported_action": False,
     "error_malformed_request": False,
     "acid_isolation": False,
+    "acid_transfer_isolation": False,
     "acid_atomicity": False,
     "acid_durability": False,
     "capacity_limit": False,
@@ -112,10 +118,23 @@ def stage_1():
         print("  ❌ Withdraw failed")
         return
 
-    print("\n  Final balance:")
-    make_request("GET", f"{TEST_ACCOUNT}/")
     print("  ✅ Normal operations complete")
     test_results["normal_ops"] = True
+
+    print("\n  Transfer 25 to A1002:")
+    r = make_request("POST", f"{TEST_ACCOUNT}/transfer/",
+                     {"to_account": "A1002", "amount": 25})
+    if r and r.status_code == 200:
+        body = r.json()
+        print(f"       A1001 balance: {body.get('from_balance')}, "
+              f"A1002 balance: {body.get('to_balance')}")
+        print("  ✅ Transfer complete")
+        test_results["normal_transfer"] = True
+    else:
+        print("  ❌ Transfer failed")
+
+    print("\n  Final balance:")
+    make_request("GET", f"{TEST_ACCOUNT}/")
 
 # ============================================================
 # STAGE 2: ERROR HANDLING
@@ -140,7 +159,15 @@ def stage_2():
          {"amount": "abc"}, 400, "error_invalid_amount"),
         ("Missing fields", "POST",
          f"{TEST_ACCOUNT}/deposit/", {}, 400, "error_missing_fields"),
-        ("Unsupported action", "POST", f"{TEST_ACCOUNT}/transfer/",
+        ("Transfer to unknown account", "POST", f"{TEST_ACCOUNT}/transfer/",
+         {"to_account": "Z9999", "amount": 10}, 404, "error_transfer_unknown_destination"),
+        ("Transfer with insufficient funds", "POST", f"{TEST_ACCOUNT}/transfer/",
+         {"to_account": "A1002", "amount": 99999}, 422, "error_transfer_insufficient_funds"),
+        ("Transfer to self", "POST", f"{TEST_ACCOUNT}/transfer/",
+         {"to_account": TEST_ACCOUNT, "amount": 10}, 400, "error_transfer_self"),
+        ("Transfer with invalid input", "POST", f"{TEST_ACCOUNT}/transfer/",
+         {"to_account": "A1002", "amount": -5}, 400, "error_transfer_invalid_input"),
+        ("Unsupported action", "POST", f"{TEST_ACCOUNT}/close/",
          {"amount": 10}, [404, 405], "error_unsupported_action"),
     ]
 
@@ -228,6 +255,66 @@ def stage_4():
         test_results["acid_isolation"] = True
     else:
         print(f"  ❌ Isolation FAILED (expected {expected}, got {final_bal})")
+
+# ============================================================
+# STAGE 4B: CONCURRENT TRANSFERS
+# ============================================================
+
+
+def stage_4b():
+    print_header("STAGE 4B: CONCURRENT TRANSFERS (ISOLATION)")
+    wait()
+
+    print("  Starting balances:")
+    r = make_request("GET", f"{TEST_ACCOUNT}/")
+    if not r or r.status_code != 200:
+        print("  ❌ Failed")
+        return
+    start_source = float(r.json()['balance'])
+    r = make_request("GET", "A1002/")
+    if not r or r.status_code != 200:
+        print("  ❌ Failed")
+        return
+    start_dest = float(r.json()['balance'])
+
+    print("\n  Running 10 concurrent transfers of 10 from A1001 to A1002...")
+
+    def transfer():
+        return make_request("POST", f"{TEST_ACCOUNT}/transfer/",
+                            {"to_account": "A1002", "amount": 10}, verbose=False)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        futures = [executor.submit(transfer) for _ in range(10)]
+        concurrent.futures.wait(futures)
+        statuses = [f.result().status_code if f.result() is not None else "CRASHED"
+                    for f in futures]
+
+    print(f"  Status codes received: {statuses}")
+    print("  Final balances:")
+    r = make_request("GET", f"{TEST_ACCOUNT}/")
+    if not r or r.status_code != 200:
+        print("  ❌ Failed")
+        return
+    final_source = float(r.json()['balance'])
+    r = make_request("GET", "A1002/")
+    if not r or r.status_code != 200:
+        print("  ❌ Failed")
+        return
+    final_dest = float(r.json()['balance'])
+
+    expected_source = start_source - 100
+    expected_dest = start_dest + 100
+    if (abs(final_source - expected_source) < 0.01
+            and abs(final_dest - expected_dest) < 0.01):
+        print(f"  ✅ Transfer isolation verified "
+              f"(A1001: {start_source} -> {final_source}, "
+              f"A1002: {start_dest} -> {final_dest})")
+        test_results["acid_transfer_isolation"] = True
+    else:
+        print(f"  ❌ Transfer isolation FAILED "
+              f"(expected A1001={expected_source}, A1002={expected_dest}; "
+              f"got A1001={final_source}, A1002={final_dest})")
+
 
 # ============================================================
 # STAGE 5: ACID ATOMICITY
@@ -360,16 +447,26 @@ def stage_8():
     checklist = [
         ("Connection", test_results["connection"]),
         ("Normal operations", test_results["normal_ops"]),
+        ("Normal transfer", test_results["normal_transfer"]),
         ("Error: Unknown account", test_results["error_unknown_account"]),
         ("Error: Insufficient funds",
          test_results["error_insufficient_funds"]),
         ("Error: Negative amount", test_results["error_negative_amount"]),
         ("Error: Invalid amount", test_results["error_invalid_amount"]),
         ("Error: Missing fields", test_results["error_missing_fields"]),
+        ("Error: Transfer to unknown account",
+         test_results["error_transfer_unknown_destination"]),
+        ("Error: Transfer with insufficient funds",
+         test_results["error_transfer_insufficient_funds"]),
+        ("Error: Transfer to self", test_results["error_transfer_self"]),
+        ("Error: Transfer with invalid input",
+         test_results["error_transfer_invalid_input"]),
         ("Error: Unsupported action",
          test_results["error_unsupported_action"]),
         ("Error: Malformed request", test_results["error_malformed_request"]),
         ("ACID: Isolation", test_results["acid_isolation"]),
+        ("ACID: Transfer isolation (concurrency)",
+         test_results["acid_transfer_isolation"]),
         ("ACID: Atomicity", test_results["acid_atomicity"]),
         ("ACID: Durability", test_results["acid_durability"]),
         ("Capacity limit enforced", test_results["capacity_limit"]),
@@ -415,6 +512,7 @@ def main():
         stage_2()
         stage_3()
         stage_4()
+        stage_4b()
         stage_5()
         stage_6()
         stage_7()  # <-- Fixed name here
