@@ -1,0 +1,13 @@
+.git
+.gitignore
+.dockerignore
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+*.log
+.env
+client test
+k8s
+Dockerfile

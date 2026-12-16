@@ -1,0 +1,60 @@
+# Kubernetes (Minikube) deployment
+
+Namespace `banking` contains two single-pod workloads:
+
+| Workload | Kind | Image | Storage | Service |
+|---|---|---|---|---|
+| `postgres` | Deployment (Recreate) | `postgres:16-alpine` | PVC `postgres-data` (1Gi, mounted at `/var/lib/postgresql/data`) | `postgres:5432` (ClusterIP) |
+| `banking-app` | Deployment (Gunicorn) | `banking-server:a4` | none | `banking-app:8000` (NodePort `30081`) |
+
+Configuration is injected through the ConfigMap `banking-config`
+(`DB_HOST`, `DB_PORT`, `MAX_CONCURRENT_CLIENTS`, Gunicorn tuning, `DEBUG`,
+`ALLOWED_HOSTS`) and the Secret `postgres-secret` (`POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB`). The secret in `01-secret.yaml` holds
+development-only credentials; see the comment in that file for creating a real one.
+
+On start the container waits for Postgres to accept connections, runs
+`python manage.py migrate --noinput`, then launches Gunicorn. The application
+user owns `/app`; the image excludes `.env`, logs, tests client and `.git`.
+
+## Deploy
+
+```bash
+# 1. Build the image and make it available to Minikube
+docker build -t banking-server:a4 .
+minikube image load banking-server:a4
+# (on Linux/macOS `minikube image build -t banking-server:a4 .` also works)
+
+# 2. Apply manifests (numbered so order is deterministic)
+kubectl apply -f k8s/
+
+# 3. Wait for both pods
+kubectl -n banking rollout status deployment/postgres --timeout=180s
+kubectl -n banking rollout status deployment/banking-app --timeout=180s
+
+# 4. Seed test accounts
+kubectl -n banking exec deploy/banking-app -- python manage.py seed_accounts
+```
+
+## Use
+
+```bash
+kubectl -n banking port-forward svc/banking-app 8000:8000
+# in another terminal:
+curl http://127.0.0.1:8000/api/accounts/
+curl -X POST http://127.0.0.1:8000/api/accounts/A1001/transfer/ \
+     -H "Content-Type: application/json" \
+     -d '{"to_account":"A1002","amount":100}'
+```
+
+The NodePort is additionally reachable at `http://$(minikube ip):30081`
+(depending on the driver, `minikube service -n banking banking-app` opens a tunnel).
+
+## Notes
+
+- `MAX_CONCURRENT_CLIENTS` is enforced per Gunicorn process; the default
+  single-worker/32-thread layout keeps the limit global for this single pod.
+- Postgres uses the `Recreate` strategy so two pods never mount the same
+  ReadWriteOnce volume.
+- `transaction_logs.log` is still written inside the container at this stage;
+  it disappears from the pod filesystem when the pod is replaced.

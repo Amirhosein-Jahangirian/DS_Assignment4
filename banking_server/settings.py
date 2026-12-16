@@ -20,18 +20,34 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
 
+def env_bool(name, default):
+    """Read a boolean environment variable ('1', 'true', 'yes', 'on' are true)."""
+    return os.environ.get(name, str(default)).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# Maximum number of requests being processed at the same time (per process).
 MAX_CONCURRENT_CLIENTS = int(os.environ.get('MAX_CONCURRENT_CLIENTS', '100'))
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-d+112hg!+%u2t2a)3br0srg%dq9-o3fz&pgbnk_3(z4_g1b*2&'
+# Override with the SECRET_KEY environment variable in deployments.
+SECRET_KEY = os.environ.get(
+    'SECRET_KEY',
+    'django-insecure-d+112hg!+%u2t2a)3br0srg%dq9-o3fz&pgbnk_3(z4_g1b*2&',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env_bool('DEBUG', True)
 
-ALLOWED_HOSTS = []
+# Comma-separated list of hostnames, e.g. ALLOWED_HOSTS=banking.example.com,10.0.0.5
+# The default (empty list) keeps Django's local development behaviour.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get('ALLOWED_HOSTS', '').split(',')
+    if host.strip()
+]
 
 
 # Application definition
@@ -83,14 +99,18 @@ WSGI_APPLICATION = 'banking_server.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+# Connection settings come from the environment so the same image can run
+# locally and inside Kubernetes (ConfigMap + Secret). The defaults match the
+# original local development setup.
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-        'NAME': 'banking_db',
-        'USER': 'banker',
-        'PASSWORD': '1234',
-        'HOST': '127.0.0.1',
-        'PORT': '5432',
+        'NAME': os.environ.get('DB_NAME', 'banking_db'),
+        'USER': os.environ.get('DB_USER', 'banker'),
+        'PASSWORD': os.environ.get('DB_PASSWORD', '1234'),
+        'HOST': os.environ.get('DB_HOST', '127.0.0.1'),
+        'PORT': os.environ.get('DB_PORT', '5432'),
+        'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '0')),
     }
 }
 

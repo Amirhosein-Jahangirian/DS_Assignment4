@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: banking-config
+  namespace: banking
+  labels:
+    app.kubernetes.io/part-of: banking-server
+data:
+  # Where the app finds the in-cluster Postgres Service
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  # Application tuning
+  MAX_CONCURRENT_CLIENTS: "20"
+  GUNICORN_WORKERS: "1"
+  GUNICORN_THREADS: "32"
+  GUNICORN_TIMEOUT: "60"
+  # Django settings
+  DEBUG: "False"
+  ALLOWED_HOSTS: "*"
